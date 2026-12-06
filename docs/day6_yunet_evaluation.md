@@ -34,6 +34,8 @@ The Intel repository lists CC BY 4.0. Wikimedia Commons credits the other source
 - In the archival clip, the right-hand profile stayed below 95% coverage from 0.500 s through the end at 1.500 s. It was fully unmasked for three consecutive frames (0.375 s) inside that run, even while other people were successfully blurred.
 - Across the set there were seven exposure runs totaling 2.375 exposed face-seconds. Face-seconds add simultaneous exposures for different people. The longest run ends at the excerpt boundary. It may extend past the measured footage.
 
+All four rendered exports matched their prepared inputs in dimensions, frame count, presentation timestamps, time base and frame durations. The 15 existing integration tests and the YuNet still-image regression passed.
+
 The data supports testing short tracking holds for the downward-turn gap. Also evaluate a threshold or detector change and better box placement for profiles. Carrying a box forward cannot recover visible detail outside the box unless the predicted mask covers it. This small, intentionally difficult sample cannot estimate real-world recall or false-blur rates. The 8 fps excerpts resolve exposure in 125 ms steps, so original-rate footage can contain gaps this test misses. Source audio was removed during test preparation.
 
 ## Reproduce the measurement
