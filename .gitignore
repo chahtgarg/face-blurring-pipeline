@@ -1,0 +1,17 @@
+.venv/
+.tools/
+.video-smoke/
+__pycache__/
+
+# Local video and generated output files
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.onnx
+
+# Python and editor files
+.pytest_cache/
+.idea/
+.vscode/
