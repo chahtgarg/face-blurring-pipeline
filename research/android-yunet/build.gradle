@@ -1,0 +1,63 @@
+import java.security.MessageDigest
+
+plugins {
+    id 'com.android.application' version '9.5.0'
+}
+
+android {
+    namespace = 'org.faceblur.day11'
+    compileSdk = 37
+    defaultConfig {
+        applicationId = 'org.faceblur.day11'
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 1
+        versionName = '0.1'
+        ndk {
+            abiFilters.addAll(['arm64-v8a', 'x86_64'])
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'org.opencv:opencv:4.13.0'
+}
+
+abstract class PrepareDay11Assets extends DefaultTask {
+    @InputFiles abstract ConfigurableFileCollection getFixtureFiles()
+    @Input abstract MapProperty<String, String> getExpectedHashes()
+    @OutputDirectory abstract DirectoryProperty getOutputDirectory()
+
+    @TaskAction
+    void copyFixtures() {
+        def output = outputDirectory.get().asFile
+        output.mkdirs()
+        fixtureFiles.files.each { asset ->
+            if (!asset.isFile() || MessageDigest.getInstance('SHA-256')
+                    .digest(asset.bytes).encodeHex().toString() != expectedHashes.get().get(asset.name)) {
+                throw new GradleException("Missing or incorrect Day 11 fixture: ${asset}. Follow the repository YuNet smoke-test setup.")
+            }
+            new File(output, asset.name).bytes = asset.bytes
+        }
+    }
+}
+
+def fixtures = file('../../.venv/smoke-data')
+def expectedFiles = [
+    'face_detection_yunet_2023mar.onnx': '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4',
+    'astronaut.png': '88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5',
+]
+def prepareAssets = tasks.register('prepareDay11Assets', PrepareDay11Assets) {
+    fixtureFiles.from(expectedFiles.keySet().collect { new File(fixtures, it) })
+    expectedHashes.set(expectedFiles)
+    outputDirectory.set(layout.buildDirectory.dir('generated/day11-assets'))
+}
+androidComponents {
+    onVariants(selector().all(), { variant ->
+        variant.sources.assets.addGeneratedSourceDirectory(prepareAssets, { task -> task.outputDirectory })
+    })
+}

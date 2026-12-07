@@ -22,7 +22,9 @@ def area(box):
     return (box[2] - box[0]) * (box[3] - box[1])
 
 
-def evaluate(path, labels, detector):
+def evaluate(path, labels, detector, *, padding=0.25):
+    if not 0 <= padding <= 1:
+        raise ValueError("Padding must be between 0 and 1.")
     counts = dict(frames=0, face_instances=0, detections=0, misses=0,
                   unmatched=0, false_blurs=0, undercovered=0,
                   unmasked=0, exposed_frames=0, no_face_frames=0, exposure_runs=0)
@@ -50,7 +52,7 @@ def evaluate(path, labels, detector):
                 if x1 >= x2 or y1 >= y2:
                     raise ValueError(f"Invalid detection in {path.name} frame {index}.")
                 raw = (x1, y1, x2, y2)
-                pad_x, pad_y = d.width * 0.25, d.height * 0.25
+                pad_x, pad_y = d.width * padding, d.height * padding
                 padded = (floor(max(0, d.x - pad_x)), floor(max(0, d.y - pad_y)),
                           ceil(min(width, d.x + d.width + pad_x)),
                           ceil(min(height, d.y + d.height + pad_y)))
@@ -107,10 +109,12 @@ def main():
     parser.add_argument("clips", type=Path)
     parser.add_argument("labels", type=Path)
     parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--confidence", type=float, default=0.80)
+    parser.add_argument("--padding", type=float, default=0.25, help="Padding per side as a box fraction.")
     args = parser.parse_args()
     labels = json.loads(args.labels.read_text(encoding="utf-8"))
-    detector = YuNetDetector(args.model, confidence=0.80)
-    print(json.dumps({name: evaluate(args.clips / name, frames, detector)
+    detector = YuNetDetector(args.model, confidence=args.confidence)
+    print(json.dumps({name: evaluate(args.clips / name, frames, detector, padding=args.padding)
                       for name, frames in labels.items()}, indent=2))
 
 

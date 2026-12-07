@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:allowBackup="false" android:label="Day 11 YuNet experiment" />
+    <instrumentation
+        android:name=".YuNetProbe"
+        android:label="YuNet CPU smoke test"
+        android:targetPackage="org.faceblur.day11" />
+    <instrumentation
+        android:name=".VideoProbe"
+        android:label="YuNet video benchmark"
+        android:targetPackage="org.faceblur.day11" />
+    <instrumentation
+        android:name=".AacMuxProbe"
+        android:label="AAC passthrough experiment"
+        android:targetPackage="org.faceblur.day11" />
+</manifest>
