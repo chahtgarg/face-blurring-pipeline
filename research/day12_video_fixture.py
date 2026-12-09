@@ -52,18 +52,20 @@ def create(path, ffmpeg):
             raise RuntimeError("Fixture encoding failed.")
 
 
-def stage_input(source, commands, run):
-    staged = f"/data/local/tmp/faceblur-day12-{run}.mp4"
+def stage_input(source, commands, run, *, name="day12-input.mp4"):
+    if name not in ("day12-input.mp4", "det_500m.onnx"):
+        raise ValueError("Unknown benchmark input name.")
+    staged = f"/data/local/tmp/faceblur-day12-{run}"
     subprocess.run([*commands, "shell", "run-as", APP, "mkdir", "-p", "files"], check=True)
     subprocess.run([*commands, "push", str(source), staged], check=True)
     try:
         subprocess.run([*commands, "shell",
-                        f"cat {staged} | run-as {APP} sh -c 'cat > files/day12-input.mp4'"],
+                        f"cat {staged} | run-as {APP} sh -c 'cat > files/{name}'"],
                        check=True)
     finally:
         subprocess.run([*commands, "shell", "rm", "-f", staged], check=True)
     remote_digest = subprocess.run(
-        [*commands, "shell", "run-as", APP, "sha256sum", "files/day12-input.mp4"],
+        [*commands, "shell", "run-as", APP, "sha256sum", f"files/{name}"],
         check=True, capture_output=True, text=True,
     ).stdout.split()[0]
     with source.open("rb") as video:
@@ -71,11 +73,12 @@ def stage_input(source, commands, run):
             raise RuntimeError("ADB transfer changed the fixture bytes.")
 
 
-def run_on_device(source, output, adb, *, audit=(), settings=None):
+def run_on_device(source, output, adb, *, audit=(), settings=None, detector="yunet"):
     run = uuid4().hex[:12]
     commands = [adb, "-d"]
     stage_input(source, commands, run)
     arguments = ["-e", "audit", ",".join(map(str, audit))] if audit else []
+    arguments += ["-e", "detector", detector]
     if settings is not None:
         confidence, padding, width = settings
         arguments += ["-e", "confidence", str(confidence), "-e", "padding", str(padding),

@@ -47,6 +47,7 @@ public final class VideoProbe extends Instrumentation {
     private String requestedConfidence;
     private String requestedPadding;
     private String requestedWidth;
+    private String requestedDetector;
 
     @Override
     public void onCreate(Bundle args) {
@@ -56,6 +57,7 @@ public final class VideoProbe extends Instrumentation {
         requestedConfidence = args.getString("confidence", "0.80");
         requestedPadding = args.getString("padding", "0.25");
         requestedWidth = args.getString("inference_width", "0");
+        requestedDetector = args.getString("detector", "yunet");
         start();
     }
 
@@ -73,7 +75,9 @@ public final class VideoProbe extends Instrumentation {
     }
 
     private JSONObject runBenchmark() throws Exception {
-        DetectorOptions options = new DetectorOptions(Float.parseFloat(requestedConfidence),
+        require("yunet".equals(requestedDetector) || "scrfd".equals(requestedDetector),
+                "Unknown experimental detector.");
+        DetectorOptions options = new DetectorOptions(requestedDetector, Float.parseFloat(requestedConfidence),
                 Double.parseDouble(requestedPadding), Integer.parseInt(requestedWidth));
         require(options.confidence >= 0 && options.confidence <= 1 && options.padding >= 0
                 && options.padding <= 1 && (options.width == 0 || options.width >= 32),
@@ -88,9 +92,16 @@ public final class VideoProbe extends Instrumentation {
         long cpuStart = android.os.Process.getElapsedCpuTime();
         require(OpenCVLoader.initLocal(), "Cannot initialize OpenCV.");
         Core.setNumThreads(1);
-        File model = new File(context.getCacheDir(), "face_detection_yunet_2023mar.onnx");
-        try (InputStream asset = context.getAssets().open(model.getName())) {
-            Files.copy(asset, model.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        File model;
+        if ("scrfd".equals(options.name)) {
+            model = new File(context.getFilesDir(), "det_500m.onnx");
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(model.toPath()));
+            require(Arrays.equals(digest, SCRFD_SHA256), "Unexpected SCRFD checkpoint.");
+        } else {
+            model = new File(context.getCacheDir(), "face_detection_yunet_2023mar.onnx");
+            try (InputStream asset = context.getAssets().open(model.getName())) {
+                Files.copy(asset, model.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
         }
 
         File staging = File.createTempFile("day12-staging-", ".mp4", context.getFilesDir());
@@ -120,6 +131,7 @@ public final class VideoProbe extends Instrumentation {
                     .put("source_frames_per_second", result.decoded.count * 1e6 / result.duration)
                     .put("decoder", result.decoderName).put("encoder", result.encoderName)
                     .put("opencv_threads", Core.getNumThreads())
+                    .put("detector", options.name)
                     .put("confidence", options.confidence).put("padding", options.padding)
                     .put("inference_width", result.inferWidth).put("inference_height", result.inferHeight)
                     .put("faces", result.faces).put("frames_with_faces", result.framesWithFaces)
@@ -176,9 +188,6 @@ public final class VideoProbe extends Instrumentation {
 
     private void processFrames(MediaExtractor source, MediaCodec decoder, EncodedOutput sink,
                                File model, Result r) throws Exception {
-        FaceDetectorYN detector = FaceDetectorYN.create(model.getAbsolutePath(), "",
-                new Size(r.inferWidth, r.inferHeight), r.options.confidence, 0.30f, 5000,
-                Dnn.DNN_BACKEND_OPENCV, Dnn.DNN_TARGET_CPU);
         Mat packed = new Mat(r.height * 3 / 2, r.width, CvType.CV_8UC1);
         Mat bgr = new Mat();
         Mat faces = new Mat();
@@ -189,7 +198,7 @@ public final class VideoProbe extends Instrumentation {
         boolean decodedAll = false;
         long lastProgress = now();
         r.sampleMemory();
-        try {
+        try (FrameDetector detector = openDetector(model, r)) {
             while (!decodedAll) {
                 long start = now();
                 if (!fedAll) {
@@ -238,7 +247,17 @@ public final class VideoProbe extends Instrumentation {
         }
     }
 
-    private static void processFrame(Image image, long pts, FaceDetectorYN detector, Mat packed,
+    private static FrameDetector openDetector(File model, Result r) throws Exception {
+        if ("scrfd".equals(r.options.name)) {
+            return new ScrfdProbeDetector(model.getAbsolutePath(), r.options.confidence);
+        }
+        FaceDetectorYN yunet = FaceDetectorYN.create(model.getAbsolutePath(), "",
+                new Size(r.inferWidth, r.inferHeight), r.options.confidence, 0.30f, 5000,
+                Dnn.DNN_BACKEND_OPENCV, Dnn.DNN_TARGET_CPU);
+        return yunet::detect;
+    }
+
+    private static void processFrame(Image image, long pts, FrameDetector detector, Mat packed,
                                      Mat bgr, Mat faces, Mat resized, byte[] pixels,
                                      EncodedOutput sink, Result r)
             throws Exception {
@@ -253,7 +272,7 @@ public final class VideoProbe extends Instrumentation {
             Imgproc.resize(bgr, resized, new Size(r.inferWidth, r.inferHeight), 0, 0, Imgproc.INTER_AREA);
             detectionInput = resized;
         }
-        require(detector.detect(detectionInput, faces) == 1, "YuNet failed at PTS " + pts);
+        require(detector.detect(detectionInput, faces) == 1, "Detection failed at PTS " + pts);
         r.detectNs += now() - start;
         start = now();
         int index = r.decoded.count - 1;
@@ -519,7 +538,21 @@ public final class VideoProbe extends Instrumentation {
         }
     }
 
-    private record DetectorOptions(float confidence, double padding, int width) {}
+    private record DetectorOptions(String name, float confidence, double padding, int width) {}
+
+    interface FrameDetector extends AutoCloseable {
+        int detect(Mat image, Mat faces) throws Exception;
+
+        @Override
+        default void close() throws Exception {}
+    }
+
+    private static final byte[] SCRFD_SHA256 = {
+        0x5e, 0x44, 0x47, (byte) 0xf5, 0x02, 0x45, (byte) 0xbb, (byte) 0xd7,
+        (byte) 0x96, 0x6b, (byte) 0xd6, (byte) 0xc0, (byte) 0xfa, 0x52, (byte) 0x93, (byte) 0x8c,
+        0x61, 0x47, 0x4a, 0x04, (byte) 0xec, 0x7d, (byte) 0xef, 0x48,
+        0x75, 0x36, 0x68, (byte) 0xa9, (byte) 0xd8, (byte) 0xb4, (byte) 0xea, 0x3a
+    };
 
     private static final class Result {
         final Timeline input = new Timeline();

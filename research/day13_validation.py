@@ -63,7 +63,7 @@ def score(source, output, observed, labels, *, scale, fps, preview=None):
     covered = sum(value >= 0.95 for value in fractions)
     return dict(annotated=len(fractions), completely_unmasked=unmasked, covered=covered,
                 partial=len(fractions) - unmasked - covered, false_regions=false_regions,
-                mean_coverage=float(np.mean(fractions)))
+                mean_coverage=float(np.mean(fractions)) if fractions else None)
 
 
 def packet_signature(path, kind):
