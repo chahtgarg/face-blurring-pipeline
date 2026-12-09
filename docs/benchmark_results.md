@@ -1,29 +1,22 @@
-# Benchmark results
+# Benchmark evidence index
 
-The [Day 6 YuNet exposure check](day6_yunet_evaluation.md) contains the limited pre-tracking baseline. Published detector and product results are in [model comparison](model_comparison.md) and [market research](market_research.md).
+Use the original records for complete settings, counts, timing, memory, exceptions and reproduction steps. The [final report](final_report.md) summarizes what the studies support and contains the full fresh-footage Galaxy S24 comparison. Keep measured project results, published specifications and theoretical estimates separate.
 
-## Windows laptop
+| Platform | Study | Primary evidence |
+| --- | --- | --- |
+| Windows | YuNet model loading, video I/O and pipeline verification | [Smoke tests, media fixtures and memory checks](experiments.md) |
+| Windows | YuNet failures and threshold/padding controls | [44 frames and 86 face instances](day6_yunet_evaluation.md) · [Same-label tuning study](day7_yunet_tuning.md) |
+| Windows | Five detector candidates and held-out shortlist evaluation | [Matched candidate comparison](day8_model_comparison.md) · [Independent held-out clips](day9_heldout_evaluation.md) |
+| Windows | Detection-only versus tracking | [Synthetic gaps and labeled public footage](day10_face_tracking.md#measured-results) |
+| Windows and Galaxy S24 | Coverage versus inference size, confidence and padding | [Same-clip Day 14 trials](day14_detection_optimization.md) |
+| Galaxy S24 | Image-based YuNet CPU test | [Detector latency, FPS and sampled PSS](day11_android_feasibility.md) |
+| Galaxy S24 | Synthetic silent video | [512 × 512 end-to-end throughput and export verification](day12_android_video_benchmark.md) |
+| Galaxy S24 | Real-world YuNet video and separate AAC control | [720p and 1080p, sampled coverage, timing and packet identity](day13_real_world_validation.md) |
+| Galaxy S24 | Fresh YuNet/SCRFD comparison | [720p matched clips, coverage, two face-free controls and memory](final_report.md#measured-results) |
 
-| Detector and backend | Accuracy and masking | Performance and memory | Output quality |
-| --- | --- | --- | --- |
-| Haar CPU | Pending | Pending | Pending |
-| YuNet CPU | Exploratory 44-frame check with 15 detector misses in 86 face instances and 19 under-covered faces | Pending | Visual review of flagged cases in the Day 6 report |
-| BlazeFace CPU | Pending | Pending | Pending |
-| Verified accelerator if available | Pending | Pending | Pending |
+## How to compare measurements
 
-## Windows constrained simulation
-
-| Configuration | Limits verified | Coverage change | FPS, latency and peak memory |
-| --- | --- | --- | --- |
-| Reduced threads | Pending | Pending | Pending |
-| CPU and memory cap | Pending | Pending | Pending |
-| Lower inference resolution | Pending | Pending | Pending |
-
-## Galaxy S24 physical device
-
-| Configuration | Latency and FPS | PSS and power | Coverage and output |
-| --- | --- | --- | --- |
-| CPU baseline | Pending | Pending | Pending |
-| GPU delegate if supported | Pending | Pending | Pending |
-
-For each run record manifest ID, clip and scenario counts, model bytes, TP/FP/FN, precision/recall/F1, AP where score semantics allow it, unmasked faces and frames, longest gap, mean and p95 stage latencies, total duration, throughput, measured memory, and manual playback findings. Note output dimensions, timing, codec, audio behavior and file size. Report missing instrumentation as unavailable. Preserve raw aggregates and record the definition and units of every result. See the [protocol](experiments.md).
+- Match data, annotation coverage, detector settings and stage boundaries before comparing results. Keep sample-specific counts and denominators with every result. Image-only FPS, full-pipeline FPS and output playback FPS describe different measurements.
+- Keep Windows peak working set, Android sampled proportional set size (PSS), model bytes and application footprint separate. Record hardware, runtime, thread count, input resolution, warm-up and timing scope.
+- Record misses, partial or zero mask coverage, false blurs and continuous exposure if the labels support it. Check output dimensions, frame timing, audio and visual quality separately. Preserve source references and settings with the results.
+- The hardware report is a historical planning study. Its tensor and compute estimates remain theoretical, while CPU device measurements are now available in the studies above. Sustained throughput, power and verified GPU/NPU execution remain open. [Hardware analysis](preliminary_hardware_requirements.md) · [Evaluation protocol](experiments.md)

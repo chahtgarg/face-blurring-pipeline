@@ -1,5 +1,7 @@
 # Limitations and release review
 
+**Current face-detection coverage is insufficient for reliable unattended anonymisation.** On fresh Galaxy S24 footage, YuNet left 20 of 36 labeled face instances completely unmasked, and SCRFD-500MF left 21. These counts apply to that sample. [Final report](final_report.md#measured-results)
+
 Face masking reduces visual identifiability. A missed face is a privacy failure, even when it appears for one frame. Recall and coverage on a held-out sample measure risk on that sample. Retained audio, clothing, tattoos, surroundings and metadata can still identify people.
 
 | Failure mode | Mitigation to test | Remaining risk |

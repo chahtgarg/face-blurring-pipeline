@@ -1,29 +1,28 @@
-# Proposed architecture
+# Pipeline architecture
 
 ```text
 Input + stream probe
   -> decode frame with presentation timestamp
-  -> orient frame and run detector
-  -> update tracks and build mask regions
-  -> blur or pixelate
+  -> run YuNet on the decoded BGR frame
+  -> pad and clip mask regions
+  -> blur or fill each region
   -> encode and mux with selected audio
   -> validate output, then publish
 ```
 
 | Component | Contract and purpose |
 | --- | --- |
-| Media reader | Probe codec, dimensions, orientation, color, time base, audio tracks and duration. In presentation order, yield a frame plus integer PTS (presentation timestamp) and rational time base. Normalize orientation exactly once and keep mask coordinates in displayed pixels. |
-| Detector adapter | Produce zero or more boxes in oriented source coordinates plus adapter-native scores where available. Each adapter owns input scaling, confidence and NMS. Validate configurations before decoding. |
-| Temporal stage | Match boxes geometrically and retain recent tracks for a bounded time. Emit the padded current detection and, where valid, short-term predicted or smoothed coverage. Always mask new valid detections, including tentative tracks. Reset at cut or discontinuity before associating the new frame. |
-| Anonymizer | Clip regions to the frame, merge or union overlapping masks and apply face-size-aware Gaussian blur or coarse pixelation. Validate minimum strength and small-ROI behavior. A solid mask is the proposed option for use cases requiring stronger obscuration. |
-| Media writer | Encode the modified frame with rescaled source timing. Copy compatible selected audio packets where feasible, preserving offsets. Offer explicit audio-drop or compatible re-encode settings. Never substitute an original video stream. |
-| Job orchestration | Handle input validation, progress, cancellation and aggregate metrics. Publish through a same-directory staging file only after decode, encode, mux and verification succeed. |
+| Media reader | Yield BGR images in presentation order with integer PTS (presentation timestamp), duration and rational time base. Reject unsupported display transforms to keep mask coordinates in source pixels. |
+| Detector adapter | Return boxes and confidence scores in source coordinates. The CLI uses YuNet CPU on every frame. The detector interface allows controlled research adapters. |
+| Face masking | Pad and clip each detection and apply size-dependent Gaussian blur. Fill padded regions less than eight pixels across either axis with a solid mask. |
+| Media writer | Encode the processed video to H.264, preserve frame timing and optionally copy selected AAC packets. |
+| Job orchestration | Track aggregate frame and detection counts. Publish the staged output after processing and verification succeed. |
+
+Temporal association is a separate experiment using bounded predictions across short detection gaps. The active CLI processes each frame independently. The Android pipeline uses a separate codec and detector implementation for experiments. [Tracking evaluation](day10_face_tracking.md) · [Android build and implementation](android_implementation.md)
 
 ## Initial media scope
 
-Start with local SDR MP4 and a single video stream, with no audio or one selected audio stream. Test constant-frame-rate (CFR) clips early and add variable-frame-rate (VFR) verification before claiming support. Use Python with OpenCV for detectors and image operations. Prototype PyAV for timestamp-aware decode, encode and compatible audio muxing. Use FFmpeg and FFprobe for fixture generation, metadata checks and a verified remux fallback if needed. CFR convenience APIs that take a single FPS are insufficient for reconstructing a phone clip with irregular frame spacing. [PyAV timing](https://pyav.org/docs/stable/api/time.html), [FFmpeg documentation](https://ffmpeg.org/ffmpeg.html)
-
-Decode incrementally. Bound frame queues and retained track history, with at most a previous frame for cut detection or flow. Apply backpressure to the decoder if encoding is slower. Validate frame PTS after rescaling, image orientation, expected stream count, frame count where available, duration and A/V sync. If recoverable timestamp behavior cannot be verified, report the clip type as unsupported. Reject ambiguous multiple video streams, HDR or unsupported color handling in the first version.
+The Windows CLI accepts local SDR MP4 with one video stream, and can omit audio or copy one selected compatible AAC stream. Constant and variable frame spacing use source timestamps. Average FPS describes the stream and is unsuitable for reconstructing irregular timing. [PyAV timing](https://pyav.org/docs/stable/api/time.html) · [FFmpeg documentation](https://ffmpeg.org/ffmpeg.html)
 
 ## Streaming video I/O
 
@@ -35,9 +34,9 @@ The current scope is local MP4 with one video stream, even dimensions for H.264 
 
 ## Failure and privacy behavior
 
-- Open inputs read-only and resolve paths before rejecting aliases to the proposed output. Stage output on the destination filesystem and refuse overwrite unless requested.
+- Open inputs read-only and reject output paths that already exist or alias the source. Stage output on the destination filesystem.
 - Abort the export on known decode, inference, mask, encode or mux failure. Close handles and remove the job's partial output where possible. Treat ordinary no-face frames as valid detector results and route the completed file through review for missed faces.
 - Put staging files next to the destination in a non-synced local location. Keep decoded originals in memory. Use no image dumps, face crops, embeddings, network calls or path-bearing logs by default.
-- Log aggregate counts, configuration and timings with a non-identifying run ID. Treat per-frame annotations, trajectories and debug overlays as sensitive artifacts.
+- The CLI reports aggregate counts. Treat any research logs with frame-level annotations, trajectories or overlays as sensitive artifacts.
 - Explicitly select streams. Exclude extra video, attachments, thumbnails, subtitles and location metadata from the first version. Retained audio can identify speakers.
 - Mark successful files as candidates for review. Use the [limitations checklist](limitations.md) before releasing sensitive footage.

@@ -1,124 +1,82 @@
 # Privacy-Preserving Video Face Blurring Pipeline
 
-This project will detect and obscure multiple faces in recorded videos on Windows and Android. The pipeline will process frames in order with bounded memory and preserve video timing and compatible audio. Face coverage is the primary evaluation criterion because a single exposed frame can reveal someone's identity.
+This project provides a local Windows command-line tool that detects and blurs faces in recorded MP4 videos. It processes frames incrementally, preserves verified video timing and can copy compatible AAC audio. The separate Android research app runs YuNet and SCRFD-500MF on the Samsung Galaxy S24 for comparison.
 
-Windows setup, the smoke tests, streaming video I/O, and the first per-frame YuNet blurring pipeline are complete. Detector comparison, temporal tracking, benchmarks and Android are pending.
+**Current face detection is insufficient for reliable unattended anonymisation.** A successful export means the media pipeline completed. Faces can still be visible, and retained audio can identify speakers. Review the entire output before sharing and withhold footage when coverage cannot be verified. [Release review checklist](docs/limitations.md)
 
-## Blur faces in a video
+<a id="reproduce-the-yunet-smoke-test"></a>
 
-From the workspace root in PowerShell, prepare the existing [YuNet model](#reproduce-the-yunet-smoke-test), enable [FFmpeg on PATH](#reproduce-the-video-smoke-test) for AAC copying, and install `requirements-video.txt` in the virtual environment. Supply a local input MP4 and a new output path.
+## Windows setup
 
-```powershell
-& .\.venv\Scripts\python.exe .\blur_faces.py .\input.mp4 .\blurred.mp4 --model .venv/smoke-data/face_detection_yunet_2023mar.onnx
-```
-
-YuNet runs on every frame and returns source-pixel boxes with confidence scores. Default confidence is `0.80`. The blur adds `0.25` of the detection width or height on each side and clips to the frame. Set `--confidence` or `--padding` to change those values. The blur uses solid coverage for very small padded regions. The writer preserves video timestamps and copies supported AAC. Use `--no-audio` to omit sound or `--audio-stream <input stream index>` to select a track.
-
-Detection or processing errors abort publication. The CLI explicitly reports clips with zero detections and asks for review on every successful export. Missed faces and weak blur remain possible, and retained audio can identify speakers. No temporal tracking is applied yet. The [media scope](docs/architecture.md#streaming-video-io) still applies. Keep originals and outputs for sensitive jobs outside OneDrive and review the complete export before sharing.
-
-Run the full test suite from the workspace root with `python -m unittest discover -s tests -v` using the virtual environment. The tests reuse the public astronaut image and generate local MP4 fixtures. [Day 5 test results](docs/experiments.md#day-5-yunet-face-blurring)
-
-## Proposed first build
-
-1. Use **OpenCV YuNet** as the initial detector. Its compact ONNX model and OpenCV API keep the first implementation small.
-2. Compare **Haar Cascade** as a classical CPU baseline and **MediaPipe BlazeFace** as a lightweight detector with a direct Android path.
-3. Run detection on every frame and apply padded Gaussian blur. Later, associate boxes across frames to cover short misses and reduce flicker, and evaluate pixelation.
-4. Stream decode and encode with timestamp-aware video I/O. Verify output before publishing it locally.
-
-## Windows environment
-
-| Item | Observed in this session |
-| --- | --- |
-| Workspace | Empty before planning, with no Git repository detected |
-| Windows and disk | 64-bit, build 26300, about 243 GiB workspace drive space free at inspection |
-| CPU and RAM | Intel Core i5-12500H, 16 logical processors visible, 15.69 GiB OS-visible RAM |
-| GPU | Intel Iris Xe Graphics, driver 32.0.101.7088, acceleration untested |
-| Development tools | 64-bit Python 3.13.1, pip 24.3.1, Git 2.56.0, Java 25.0.2 |
-| Python packages | OpenCV 4.13.0.92, NumPy 2.4.5 and PyAV 19.0.2 installed in the project virtual environment |
-| Media and Android | FFmpeg and FFprobe 9.1 Essentials are installed under `.tools`. Android Studio and its bundled JDK 25.0.4 are available. ADB was absent from PATH. SDK Platform-Tools and the Galaxy S24 connection remain unverified. |
-
-Use **64-bit Python 3.13** for Windows development. The pinned OpenCV and NumPy wheels were verified on Python 3.13.1. Use the most recent supported 3.13 patch release when refreshing the environment. Keep private clips, labels, outputs and scratch files in a verified non-synced local directory outside this OneDrive workspace.
-
-Read-only checks to reproduce from the workspace in PowerShell:
+From the repository root in PowerShell, use 64-bit Python 3.13. The project was verified on Python 3.13.1. Install FFmpeg with FFprobe and make both commands available on this shell's `PATH`. The project used FFmpeg 9.1 Essentials. For a portable copy extracted in `.tools`, prepend its `bin` directory to `PATH` as shown below. [FFmpeg Windows builds](https://www.gyan.dev/ffmpeg/builds/)
 
 ```powershell
-py -0p
-python -m pip --version
-python -m pip show opencv-python numpy mediapipe onnxruntime psutil pytest
-Get-Command ffmpeg,ffprobe,adb,java,gradle -ErrorAction SilentlyContinue
-git status --short --branch
-```
-
-## Reproduce the YuNet smoke test
-
-Run in Windows PowerShell from the workspace root. Call the virtual environment's Python directly to keep dependencies isolated without changing shell activation policy.
-
-```powershell
-py -3.13 -m venv .venv
-& .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-smoke.txt
-& .\.venv\Scripts\python.exe -m pip check
-
-New-Item -ItemType Directory -Force .venv/smoke-data | Out-Null
-$modelUrl = 'https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx'
-$imageUrl = 'https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/astronaut.png'
-curl.exe --fail --location --output .venv/smoke-data/face_detection_yunet_2023mar.onnx $modelUrl
-curl.exe --fail --location --output .venv/smoke-data/astronaut.png $imageUrl
-Get-FileHash -Algorithm SHA256 -LiteralPath '.venv/smoke-data/face_detection_yunet_2023mar.onnx','.venv/smoke-data/astronaut.png'
-```
-
-Compare both hashes with the [experiment log](docs/experiments.md#yunet-smoke-test). Then run the fixture and blank control locally:
-
-```powershell
-& .\.venv\Scripts\python.exe .\smoke_yunet.py .venv/smoke-data/face_detection_yunet_2023mar.onnx .venv/smoke-data/astronaut.png
-```
-
-## Reproduce the video smoke test
-
-In a new Windows PowerShell session, open the workspace root and add the portable FFmpeg executables to that session's PATH. The path setup leaves Windows user and system PATH settings intact.
-
-```powershell
-$ffmpegBin = (Resolve-Path .\.tools\ffmpeg-9.1-essentials_build\bin).Path
-$env:Path = "$ffmpegBin;$env:Path"
+# Use this line if you extracted the verified portable build under .tools.
+$env:Path = "$(Join-Path $PWD '.tools\ffmpeg-9.1-essentials_build\bin');$env:Path"
 ffmpeg -version
 ffprobe -version
-& .\smoke_video.ps1 | Format-List
+
+py -3.13 -m venv .venv
+$python = '.\.venv\Scripts\python.exe'
+& $python -m pip install --only-binary=:all: -r requirements-video.txt
+& $python -m pip check
+
+New-Item -ItemType Directory -Force .venv/smoke-data | Out-Null
+$model = '.venv/smoke-data/face_detection_yunet_2023mar.onnx'
+$image = '.venv/smoke-data/astronaut.png'
+curl.exe --fail --location --output $model 'https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx'
+curl.exe --fail --location --output $image 'https://raw.githubusercontent.com/scikit-image/scikit-image/v0.25.2/skimage/data/astronaut.png'
+Get-FileHash -Algorithm SHA256 -LiteralPath $model,$image
 ```
 
-The smoke test synthesizes an MP4 and a tone, decodes three PNGs, and re-encodes the video while copying audio. Each run saves its synthetic files in a separate ignored `.video-smoke` subdirectory. The [experiment log](docs/experiments.md#ffmpeg-video-smoke-test) records the package and verified results.
+Compare the downloads with these SHA-256 hashes before use. The image is a public test fixture used by the tests and Android build. [Fixture provenance](docs/experiments.md#yunet-smoke-test)
 
-## Use the streaming reader and writer
+| File | SHA-256 |
+| --- | --- |
+| `face_detection_yunet_2023mar.onnx` | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` |
+| `astronaut.png` | `88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5` |
 
-From the workspace root, enable FFmpeg and FFprobe using the PowerShell commands above. Install the video requirements and run the synthetic integration tests:
+<a id="blur-faces-in-a-video"></a>
+
+## Usage
+
+Supply a local input MP4 and a new output path. Keep sensitive inputs, outputs and any temporary exports in a local directory outside synced folders.
 
 ```powershell
-& .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements-video.txt
-& .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+& $python .\blur_faces.py 'C:\local\input.mp4' 'C:\local\blurred.mp4' --model $model
 ```
 
-Use the synthetic `source.mp4` from a smoke-test run for this round trip. Save the output under a **new** path.
+- The CLI uses YuNet CPU at confidence `0.80` with `0.25` padding on each side of a detection box. `--confidence` and `--padding` override those values for one run.
+- One compatible AAC track is copied by default when present. Use `--audio-stream <input stream index>` when selecting a track from a file with multiple audio streams, or `--no-audio` when the export should be silent. `--ffmpeg <path>` selects the FFmpeg executable.
+- Successful runs report the number of frames and detections, including when no face was detected. The writer refuses an existing output and publishes after media verification. A detected decode, inference, blur, encode or mux failure stops the export.
 
-```python
-from video_io import VideoReader, VideoWriter
+## Architecture and supported media
 
-with VideoReader("path/to/source.mp4") as reader:
-    print(reader.info)
-    with VideoWriter("path/to/new-output.mp4", reader.info) as writer:
-        for frame in reader:
-            writer.write(frame)
-```
-
-Each frame holds an OpenCV-compatible BGR array, integer presentation timestamp and duration, and a rational time base. Average FPS comes from metadata and describes the stream. Use the timestamps for frame spacing. Audio defaults to copying a single AAC track. Supply `audio_stream=<input stream index>` if there are multiple tracks, or `copy_audio=False` to omit audio. See [current media scope](docs/architecture.md#streaming-video-io) and the [test and memory results](docs/experiments.md#day-4-streaming-video-io).
-
-## Project documentation
-
-| Document | Contents |
+| Stage | Current implementation |
 | --- | --- |
-| [Architecture research](docs/architecture_research.md) | Detector families and temporal methods |
-| [Model comparison](docs/model_comparison.md) | Initial picks and published evidence |
-| [Market research](docs/market_research.md) | Open-source and commercial references |
-| [Architecture](docs/architecture.md) | Streaming, timing, failure paths and privacy |
-| [Experiments](docs/experiments.md) | Evaluation protocol and 15-day schedule |
-| [Benchmark results](docs/benchmark_results.md) | Measurement status and reporting schema |
-| [Android implementation](docs/android_implementation.md) | S24 setup, design and device measurements |
-| [Limitations](docs/limitations.md) | Exposure risks and review criteria |
-| [Final report](docs/final_report.md) | Findings to date and final report outline |
+| Decode | [PyAV reader](video_io.py) yields BGR frames in presentation order with source dimensions, timestamps, durations and time base. |
+| Detect | [YuNet adapter](face_detection.py) uses OpenCV DNN CPU to return boxes and confidence scores for every frame. |
+| Mask | [Gaussian face blur](face_blurring.py) handles multiple faces, pads and clips each box, and applies solid coverage to very small regions. |
+| Export | [PyAV writer](video_io.py) encodes H.264. FFmpeg copies selected AAC when requested. The writer verifies timing, dimensions and supported audio before publishing. |
+
+Verified inputs use local 8-bit SDR H.264 MP4, one video stream, even dimensions and square pixels, with constant or variable frame timing and optional AAC. Rotation/display transforms, HDR, alternate containers and audio transcoding are outside the supported scope. Tracking and alternate detectors run in isolated research code. [Architecture and media contract](docs/architecture.md)
+
+<a id="reproduce-the-video-smoke-test"></a>
+
+## Run the checks
+
+```powershell
+& $python .\smoke_yunet.py $model $image
+& .\smoke_video.ps1 | Format-List
+& $python -m unittest discover -s tests -v
+```
+
+The video smoke test writes synthetic fixtures under ignored `.video-smoke/`. The optional Android instrumentation project builds and runs separately. [Android build and device commands](docs/android_implementation.md)
+
+## Benchmark summary
+
+The latest S24 comparison used five fresh 720p clips, 36 annotated face instances and 80 audited face-free frames per configuration. YuNet at `0.70` ran at **6.91 FPS** with 25% padding and **5.65 FPS** with 40%. Both settings left **20 of 36** faces completely unmasked. SCRFD-500MF ran at **3.41** and **2.70 FPS** at equivalent padding, left **21 of 36** faces completely unmasked and falsely blurred 11 face-free frames at either padding. The earlier **47.97 FPS** S24 YuNet result was an image-based detector test. [Measured results and limitations](docs/final_report.md#measured-results)
+
+## Documentation
+
+Start with the [topic guide](docs/README.md) or the [final report](docs/final_report.md). The guide links the original experiment records, reproduction steps, model and hardware research, and release review checklist.

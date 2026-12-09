@@ -1,43 +1,34 @@
-# Android implementation plan
+# Android build and device testing
 
-**Target** is the user's Samsung Galaxy S24 with 8 GB RAM. Confirm the variant, Android build and available acceleration on the physical device. No connection or device benchmark has been verified.
+The experimental instrumentation APK processed public clips on a Samsung Galaxy S24 SM-S921B with Exynos 2400, Android 17 / SDK 37 and arm64-v8a. It uses `MediaExtractor` and `MediaCodec` to process silent SDR H.264 clips and records timing and memory. YuNet uses OpenCV DNN CPU 4.13.0. The comparison also runs SCRFD-500MF on ONNX Runtime Android CPU 1.32.0. The module is a test harness for the experimental pipeline, with app-private inputs and outputs. [Source module](../research/android-yunet) · [Measured Android results](final_report.md)
 
-On 4 December 2026, the Windows setup check found Android Studio and its bundled JDK 25.0.4. ADB was absent from PATH and the default SDK path checked. Use Android Studio's SDK Manager to confirm the SDK location and provision Platform-Tools if needed.
+## Build from Windows
 
-## Runtime choice
-
-| Runtime | Proposed use | Considerations |
-| --- | --- | --- |
-| MediaPipe Tasks | First Kotlin integration with a bundled BlazeFace artifact and synchronous video inference | Keeps model selection under project control. Supply monotonically increasing millisecond timestamps to the task, and preserve the original microsecond PTS separately for muxing. Use CPU first and test the GPU delegate if supported. [Face Detector](https://developers.google.com/edge/mediapipe/solutions/vision/face_detector) |
-| LiteRT (TensorFlow Lite) | Optional lower-level TFLite path for controlled inference and delegate experiments | Requires explicit preprocessing and model-specific postprocessing. Use its model benchmark to isolate inference from decode and encode. [LiteRT benchmarks](https://developers.google.com/edge/litert/models/measurement) |
-| ONNX Runtime Mobile | Optional cross-platform YuNet experiment with a verified model export | Decode outputs and reproduce preprocessing, NMS and coordinates yourself. Record execution provider and CPU fallback. [ONNX Runtime Mobile](https://onnxruntime.ai/docs/tutorials/mobile/) |
-| ML Kit Face Detection | Bundled SDK fallback for an Android-only comparison | Bundling avoids downloading the model before first use. Google discloses SDK communication and performance/utilization metrics. Evaluate that behavior against the local-only requirement before using it with sensitive footage. [Android setup](https://developers.google.com/ml-kit/vision/face-detection/android), [Google terms and privacy](https://developers.google.com/ml-kit/terms) |
-
-## Windows-to-phone setup after approval
-
-1. Open Android Studio's SDK Manager and install SDK Platform-Tools if absent. Use the Gradle wrapper and a JDK supported by the chosen Android Gradle Plugin, preferably through Android Studio's configured Gradle JDK. Add the SDK's platform-tools directory to the PowerShell session PATH.
-2. On the phone, enable Developer options and USB debugging. Use a data-capable USB-C cable, unlock the phone and accept the laptop's debugging fingerprint. If Windows does not detect it, check the cable, USB mode and OEM driver. [Run apps on a hardware device](https://developer.android.com/studio/run/device)
-3. Run these commands in Windows PowerShell after authorization. Use a single connected device for this sequence. Omit device serials from published logs.
+1. Complete the [Windows setup](../README.md#windows-setup) to populate `.venv/smoke-data/`. The Android asset task verifies both public fixture hashes.
+2. Install Android SDK Platform 37 and Platform-Tools. Use Gradle 9.6.0 and a compatible JDK. The project was verified with JDK 25.0.2, Build-Tools 36.0.0 and Android Gradle Plugin 9.5.0. Point `ANDROID_HOME` at your SDK and put Gradle on `PATH`. [Android SDK setup](https://developer.android.com/studio/intro/update#sdk-manager)
+3. Run the build from the repository root. The first resolution needs network access to the configured Gradle repositories. Add `--offline` for later builds using the local dependency cache.
 
 ```powershell
-adb version
-adb devices -l
-adb shell getprop ro.product.model
-adb shell getprop ro.soc.model
-adb shell getprop ro.product.cpu.abilist
-adb shell getprop ro.build.version.release
-adb shell dumpsys meminfo
+gradle -p research/android-yunet assembleDebug
 ```
 
-Use an ARM64 build. After the app exists, select the phone in Android Studio and deploy a release-like build for measurement. Use a locally transferred consented fixture and pick it through the Android file picker. Repeat with the phone offline to confirm the bundled path works.
+The APK is `research/android-yunet/build/outputs/apk/debug/Day11YuNet-debug.apk`. The APK bundles the YuNet fixture and astronaut image. The SCRFD benchmark supplies its exact research-only checkpoint separately to app-private storage. [Checkpoint and reproduction steps](final_report.md#reproduce)
 
-## Video pipeline
+## Run the device smoke test
 
-Use scoped storage and user-selected inputs. Read selected streams with MediaExtractor. Decode sequentially with MediaCodec, convert analysis images using a reusable buffer, run detection and tracking in oriented frame coordinates, then apply masks and encode with preserved video timestamps. Start with SDR H.264 MP4 and up to one compatible audio track. Mux authorized audio samples with MediaMuxer, maintaining timing and verifying the output. Prototype frame and color conversions early because image formats and stride behavior are codec-dependent. Stage processed output in app-private storage until validation. Publish the chosen export after a successful run. [MediaExtractor](https://developer.android.com/reference/android/media/MediaExtractor), [MediaCodec](https://developer.android.com/reference/android/media/MediaCodec), [MediaMuxer](https://developer.android.com/reference/android/media/MediaMuxer)
+Enable USB debugging, connect and unlock the phone, then accept the host fingerprint if prompted. Use a single USB target for these commands. Omit device serials from shared logs. [Android hardware-device setup](https://developer.android.com/studio/run/device)
 
-## Device measurement
+```powershell
+$adb = Join-Path $env:ANDROID_HOME 'platform-tools/adb.exe'
+& $adb devices -l
+& $adb -d install -r research/android-yunet/build/outputs/apk/debug/Day11YuNet-debug.apk
+& $adb -d shell am instrument -w -r org.faceblur.day11/.YuNetProbe
+```
 
-- Run the same source clips and model artifact as Windows where possible. Record phone model, SoC, operating system, thermal state, battery level, charger/USB state, brightness and delegate. Stabilize conditions between runs.
-- Use monotonic elapsed time for decode, preprocess, detection, tracking, masking and encode. Include startup and mux completion in full-job FPS. Compare cold and repeated runs.
-- Sample the app process with `adb shell dumpsys meminfo <app-package>` for PSS (proportional set size). Note sample frequency and keep it distinct from Windows working set. Capture a profiler trace in a separate run if tracing affects timing.
-- Use Perfetto power rails or battery current and voltage where exposed. Measure long enough to observe changes and compare with an idle baseline in matching conditions. Label battery-derived estimates as whole-device and record charging state. Report power as unavailable if rail or battery signals are unusable. [Perfetto power data sources](https://perfetto.dev/docs/data-sources/battery-counters)
+A passing YuNet smoke test emits `day11_result` and `INSTRUMENTATION_CODE: -1`, with one detection on the astronaut, zero on the blank control, and a passing dynamic-size round trip. Reproduce video runs separately using the [synthetic fixture](day12_android_video_benchmark.md#reproduce) or [fresh-footage runner](final_report.md#reproduce).
+
+## Scope and remaining measurements
+
+- Device inference measurements use CPU. GPU and NPU execution, fallbacks, sustained speed, thermal behavior and battery impact still need device measurements. See the preliminary report for Android runtime options and for estimates kept separately from measured values. [Hardware research](preliminary_hardware_requirements.md)
+- The AAC probe passed a separate packet-preservation and sync fixture. Android video benchmark exports were silent. [AAC evidence](day13_real_world_validation.md#separate-android-aac-passthrough-test)
+- Compare only matched clips, detector settings and resolutions. The image smoke result measures detector speed. The video benchmarks include decode, conversion, inference, masking and encoding. App PSS is a sampled process measurement and has different scope from Windows working set. [Benchmark index](benchmark_results.md)
